@@ -4717,7 +4717,7 @@ async function start() {
     camera.bottom = -span / 2;
     camera.updateProjectionMatrix();
     sunlight(w, h);
-    requestFrame();
+    invalidate();
   }
   let azimuth = 0,
     elevation = 0.155;
@@ -4966,7 +4966,12 @@ async function start() {
     if (e.detail === 0) act('pet');
   };
 
-  let framePending = false;
+  let framePending = false,
+    invalidated = false;
+  function invalidate() {
+    invalidated = true;
+    requestFrame();
+  }
   function requestFrame() {
     if (framePending) return;
     framePending = true;
@@ -4977,7 +4982,7 @@ async function start() {
     const t = now(),
       still = reduced.matches;
     // Cap the idle redraw rate on high-refresh displays.
-    if (!still && !drag && (!mode || mode === 'nap') && message.hidden && t - previous < 1 / 40) {
+    if (!invalidated && !still && !drag && (!mode || mode === 'nap') && t - previous < 1 / 40) {
       requestFrame();
       return;
     }
@@ -5084,11 +5089,12 @@ async function start() {
     head.position.z =
       0.69 + 0.395 * sleep + 0.22 * reach + 0.14 * eat + 0.16 * Math.abs(head.rotation.y);
     renderer.render(scene, camera);
+    invalidated = false;
     message.hidden = true;
     if (!still || (mode && !resting) || t - lastVoice < voiceDuration || blink > 0) requestFrame();
   }
   addEventListener('resize', resize);
-  canvas.addEventListener('webglcontextrestored', requestFrame);
+  canvas.addEventListener('webglcontextrestored', invalidate);
   reduced.addEventListener('change', requestFrame);
   resize();
 }
