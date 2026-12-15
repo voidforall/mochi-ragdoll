@@ -4708,9 +4708,14 @@ async function start() {
     renderer.setPixelRatio(min(devicePixelRatio, 2, 2100 / max(w, h)));
     renderer.setSize(w, h, false);
     aspect = w / h;
-    span = max(4.68, 5.36 / aspect);
+    const catWidth = 5.36,
+      header = document.querySelector('header').getBoundingClientRect(),
+      gap = min(24, 0.028 * h);
+    span = max(4.68, catWidth / aspect);
+    // Leave room for the moving ears when the cat can't fit beside the header.
     topLimit = h * 0.078;
-    bottomLimit = document.querySelector('footer').getBoundingClientRect().top - min(24, 0.028 * h);
+    if (w - 2 * header.right < (catWidth * h) / span) topLimit = max(topLimit, header.bottom + gap);
+    bottomLimit = document.querySelector('footer').getBoundingClientRect().top - gap;
     camera.left = (-span * aspect) / 2;
     camera.right = -camera.left;
     camera.top = span / 2;
