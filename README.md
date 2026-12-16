@@ -1,21 +1,23 @@
 # Mochi 🐾
 
-[**在线和 Mochi 玩 · Live demo**](https://voidforall.github.io/mochi-ragdoll/)
+[**Play with Mochi**](https://voidforall.github.io/mochi-ragdoll/) · Made with Astra 6.3
 
-Mochi 是一只蓝眼睛的布偶猫。点一下摸摸她，听听她的叫声。拖动画面可以从不同角度看她，也可以陪她拍毛线球、喂她吃三文鱼，或让她睡个午觉。
+Mochi is a blue-eyed Ragdoll who lives in a single Three.js page. Tap to pet her and hear her meow, or drag to see her from any angle.
 
-[![Mochi，一只趴着的白色蓝眼睛布偶猫，身边环着蓬松的尾巴](docs/mochi.png)](https://voidforall.github.io/mochi-ragdoll/)
+[![Mochi, a white Ragdoll with blue eyes and a fluffy tail curled around her paws](docs/mochi.png)](https://voidforall.github.io/mochi-ragdoll/)
 
-**使用 Astra 6.3 制作 · Made with Astra 6.3**
+- **Play** — Roll a ball of yarn her way and watch her bat it back.
+- **Treat** — Offer her a spoonful of salmon. Watch for the little lick at the end.
+- **Nap** — Let her doze off, then tap **Wake** when you're ready to play again.
 
-Mochi lives in a single Three.js page. Tap to pet her, drag to look around, or try **Play**, **Treat** and **Nap**. She responds with real cat recordings.
+## Run offline
 
-## 离线运行 · Run offline
+Save [index.html](https://raw.githubusercontent.com/voidforall/mochi-ragdoll/main/index.html) and open it in a browser that supports WebGL 2. The file includes Three.js, the model, textures, fonts, and real cat recordings. No build or server required.
 
-下载 [index.html](https://raw.githubusercontent.com/voidforall/mochi-ragdoll/main/index.html)，用支持 WebGL 2 的浏览器打开即可。模型、贴图、字体和声音都已内嵌。
+## License and credits
 
-Save `index.html` and open it in a WebGL 2 browser. No build or server required.
+Mochi is released under the [MIT License](LICENSE). Bundled assets retain their own licenses.
 
-## Credits
-
-[MIT](LICENSE) · [Three.js](https://threejs.org/) (MIT) · Nunito and Fraunces (SIL OFL 1.1) · [Cat Purr & Meow by Kerzoven](https://opengameart.org/content/cat-purr-meow) (CC0)
+- [Three.js](https://threejs.org/) — MIT
+- Nunito and Fraunces — SIL Open Font License 1.1
+- [Cat Purr & Meow by Kerzoven](https://opengameart.org/content/cat-purr-meow) — CC0
