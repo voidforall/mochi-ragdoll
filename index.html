@@ -4246,6 +4246,7 @@ async function start() {
       lids: { value: maps[1] },
       sideCoat: { value: maps[2] },
       rearCoat: { value: maps[3] },
+      gaze: { value: new T.Vector2() },
       closed: closedLid,
       opening: jaw,
     },
@@ -4265,6 +4266,7 @@ async function start() {
     fragmentShader: `
       uniform sampler2D coat,lids,sideCoat,rearCoat;
       uniform float closed;
+      uniform vec2 gaze;
       varying vec2 atlas,undercoat; varying vec3 across;
       varying vec4 blend;
       void main(){
@@ -4278,6 +4280,10 @@ async function start() {
           float dy=atlas.y-296.+dx*.19;
           float distanceToEye=length(vec2(dx*.82,dy));
           float socket=1.-smoothstep(39.,59.,distanceToEye);
+          // Keep the lid and eye corners fixed as the iris tracks a close target.
+          float irisMask=1.-smoothstep(12.,35.,length(vec2(dx*.76,dy)));
+          vec2 shift=vec2(gaze.x-.21*sign(atlas.x-437.)*gaze.y,gaze.y);
+          color=texture2D(coat,(atlas-shift*irisMask)/vec2(1536.,1024.)).rgb;
           vec3 lid=texture2D(lids,(atlas-vec2(258.,216.))/vec2(360.,152.)).rgb;
           float cover=1.-smoothstep(-3.,3.,dy+45.-closed*87.);
           color=mix(color,lid,socket*max(cover*min(1.,closed*5.),smoothstep(.78,1.,closed)));
@@ -4714,8 +4720,11 @@ async function start() {
       13100,
       (_, u, v) => [sin(tau * u) * 12, 9 + v * 2, cos(tau * u) * 12, 0.78],
     );
-    shadow(paw.position.x, 1.69, 0.64, 1.21, 0.36);
-    shadow(paw.position.x, 1.81, 0.45, 0.58, 0.38);
+    paw.userData.rest = paw.position.clone();
+    paw.userData.shadows = [
+      shadow(paw.position.x, 1.69, 0.64, 1.21, 0.36),
+      shadow(paw.position.x, 1.81, 0.45, 0.58, 0.38),
+    ];
   }
   // The tail follows the sacrum, then bends around the outside of the haunch.
   // Its cross-section is perpendicular to the tangent even on the downward bend.
@@ -4895,53 +4904,214 @@ async function start() {
     camera.translateX(centerX);
     camera.translateY(centerY);
   }
-  // Yarn wound around a ball, with a loose end resting on the floor.
-  const yarn = group(scene),
-    wind = group(yarn);
-  oval(wind, 0, 0, 0, 0.236, 0.236, 0.236, new T.MeshStandardMaterial({ color: 0x994e48 }));
-  for (let j = 0; j < 6; j++) {
-    const turns = group(wind);
-    turns.rotation.set(0.74 * j, 0.85 * j, 1.27 * j);
-    for (let i = -2; i <= 2; i++) {
-      const r = sqrt(0.236 ** 2 - (i * 0.038) ** 2);
-      const loop = mesh(
-        turns,
-        new T.TorusGeometry(r, 0.015, 8, 52),
-        new T.MeshStandardMaterial({ color: [0xd68a78, 0xe5a28e, 0xc67b70][j % 3], roughness: 1 }),
-      );
-      loop.position.z = i * 0.038;
+  // Surface detail is evaluated in the prop's local space, so it stays put as the prop rolls.
+  function surface(shader) {
+    return new T.ShaderMaterial({
+      side: T.DoubleSide,
+      vertexShader: `
+        varying vec3 p,n;
+        void main() {
+          p=position;
+          n=normalize(mat3(modelMatrix)*normal);
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        }`,
+      fragmentShader: `
+        varying vec3 p,n;
+        float hash(vec3 q) {
+          q=fract(q*.1031);
+          q+=dot(q,q.yzx+33.33);
+          return fract((q.x+q.y)*q.z);
+        }
+        float noise(vec3 q){
+          vec3 a=floor(q), f=fract(q);
+          f=f*f*(3.-2.*f);
+          vec3 x=vec3(1,0,0), y=x.yxz, z=x.zyx;
+          return mix(mix(mix(hash(a),hash(a+x),f.x),mix(hash(a+y),hash(a+x+y),f.x),f.y),
+                     mix(mix(hash(a+z),hash(a+z+x),f.x),mix(hash(a+z+y),hash(a+z+x+y),f.x),f.y),f.z);
+        }
+        void main(){
+          vec3 N=normalize(n)*(gl_FrontFacing?1.:-1.);
+          vec3 L=normalize(vec3(-.62,.83,.46));
+          float diffuse=dot(N,L);
+          float light=.73+.30*diffuse+.085*N.y;
+          float shine=max(0.,dot(N,normalize(L+normalize(cameraPosition))));
+          ${shader}
+        }`,
+    });
+  }
+
+  const radius = 0.318,
+    yarn = group(scene);
+  // Cross-wound bundles. The last pass occludes the ones underneath it.
+  const wool = surface(`
+    vec3 q=normalize(p);
+    float scale=0., depth=0., tone=0., edge=0.;
+    for(int i=0;i<13;i++){
+      float j=float(i);
+      vec3 axis=normalize(vec3(cos(j*2.09),sin(j*1.35+.9),sin(j*2.09)));
+      float lat=dot(q,axis)+.018*sin(dot(q,axis.yzx)*6.+j);
+      float width=.255+.071*cos(2.61*j);
+      if(i==0 || abs(lat)<width) {
+        depth=j;
+        scale=lat*7.65+.04*sin(dot(q,axis.zxy)*17.)+.062*sin(j);
+        tone=dot(q,axis.zxy)*40.+j*3.;
+        edge=width-abs(lat);
+      }
+    }
+    float aa=clamp(length(fwidth(q))*4.,.015,.9);
+    float ply=cos(6.283185*scale);
+    float strand=sqrt(max(.001,1.-pow(abs(fract(scale)-.5)*2.,2.)));
+    float twist=cos(tone+12.*scale);
+    float fiber=noise(q*160.)-.5;
+    float occlusion=.77+.019*depth-.14*exp(-abs(edge)*33.);
+    float thread=mix(.63+.375*strand+.062*twist+.163*ply+.065*sin(scale*6.283),.92,aa*.82);
+    vec3 dye=mix(vec3(.65,.215,.232),vec3(1.,.67,.543),.49+.11*sin(depth*4.)+.075*q.y+.19*fiber);
+    float sheen=pow(1.-abs(dot(N,normalize(cameraPosition))),3.);
+    gl_FragColor=vec4(dye*thread*occlusion*(light+.095)+.08*sheen+.046*fiber+.035*pow(shine,14.),1.);
+  `);
+  mesh(yarn, new T.SphereGeometry(radius, 72, 48), wool);
+  // Fine flyaway fibres catch the light beyond the silhouette.
+  const fluff = [];
+  for (let i = 0; i < 2200; i++) {
+    const a = rand() * tau,
+      y = rand() * 2 - 1,
+      r = sqrt(1 - y * y);
+    const root = V(r * cos(a), y, r * sin(a));
+    const tangent = V(rand() - 0.5, rand() - 0.5, rand() - 0.5)
+      .cross(root)
+      .normalize();
+    const len = 0.011 + 0.034 * rand(),
+      lift = 0.002 + 0.014 * rand() ** 3;
+    for (let k = 0; k < 3; k++) {
+      for (const u of [k / 3, (k + 1) / 3]) {
+        const v = root
+          .clone()
+          .multiplyScalar(radius - 0.002 + lift * sin(u * PI))
+          .addScaledVector(tangent, len * (u - 0.5));
+        fluff.push(v.x, v.y, v.z);
+      }
     }
   }
-  line(
-    yarn,
-    [
-      [0, -0.23, 0],
-      [0.27, -0.23, 0.1],
-      [0.53, -0.23, -0.08],
-      [0.71, -0.23, -0.03],
-      [0.78, -0.23, 0.085],
-    ],
-    0.016,
-    0xb57063,
+  const hairs = new T.BufferGeometry();
+  hairs.setAttribute('position', new T.Float32BufferAttribute(fluff, 3));
+  yarn.add(
+    new T.LineSegments(
+      hairs,
+      new T.LineBasicMaterial({ color: 0xffcec0, transparent: true, opacity: 0.102, depthWrite: false }),
+    ),
   );
-  const ballShadow = shadow(0, 0, 0.55, 0.52, 0.44);
-  const biscuit = group(scene);
-  oval(biscuit, 0, 0, 0, 0.209, 0.117, 0.083, new T.MeshStandardMaterial({ color: 0xb97643 }));
-  oval(biscuit, 0, 0.014, 0.02, 0.197, 0.108, 0.078, new T.MeshStandardMaterial({ color: 0xdea160 }));
-  for (const s of [-1, 1])
-    oval(
-      biscuit,
-      0.197,
-      0.045 * s,
-      0,
-      0.088,
-      0.045,
-      0.055,
-      new T.MeshStandardMaterial({ color: 0xd18b57 }),
-    ).rotation.z = s * 0.62;
-  oval(biscuit, -0.098, 0.037, 0.089, 0.012, 0.012, 0.008, 0x713a28);
-  for (let i = 0; i < 3; i++)
-    oval(biscuit, 0.058 * i - 0.019, 0.006, 0.098, 0.01, 0.044, 0.01, 0xe59955).rotation.z = -0.24;
+  const ballShadow = shadow(0, 0, 0.71, 0.72, 0.32),
+    contact = shadow(0, 0, 0.39, 0.41, 0.64);
+  // A carved wooden spoon with a concave bowl, a rounded rim and a continuous handle.
+  const spoon = group(scene);
+  const wood = surface(`
+    float g=p.z+.29*p.y+.009*sin(2.6*p.x+6.*p.z)+.009*noise(p*4.);
+    float annual=sin(144.*g+noise(p*9.)*1.9);
+    float grain=noise(vec3(p.x*11.,p.y*77.,g*290.));
+    float pores=noise(p*280.);
+    vec3 c=mix(vec3(.52,.266,.118),vec3(.98,.747,.472),.445+.074*annual+.23*(grain-.5)+.09*(pores-.5));
+    float basin=1.-smoothstep(.15,.36,length(p.xz*vec2(.89,1.23)));
+    gl_FragColor=vec4(c*(light+.04)*(1.-.19*basin)+.13*pow(shine,18.),1.);
+  `);
+  const rim = [
+    [-0.393, 0.001, 0.092, 0.008],
+    [-0.374, 0.09, 0.08, 0.019],
+    [-0.31, 0.176, 0.05, 0.021],
+    [-0.2, 0.244, 0.004, 0.024],
+    [-0.06, 0.268, -0.024, 0.026],
+    [0.09, 0.26, -0.019, 0.026],
+    [0.225, 0.211, 0.016, 0.027],
+    [0.33, 0.144, 0.061, 0.029],
+    [0.414, 0.102, 0.085, 0.035],
+    [0.55, 0.089, 0.094, 0.037],
+    [0.9, 0.09, 0.102, 0.037],
+    [1.6, 0.108, 0.114, 0.04],
+    [2.4, 0.1797, 0.132, 0.042],
+    [4, 0.179, 0.166, 0.045],
+    [7, 0.192, 0.22, 0.045],
+    [12, 0.206, 0.32, 0.045],
+  ];
+  const vertices = [],
+    triangles = [];
+  for (let i = 0; i <= 150; i++) {
+    const [x, w, y, h] = profile(rim, i / 150);
+    for (let k = 0; k < 64; k++) {
+      const theta = (k * tau) / 64,
+        z = w * cos(theta);
+      vertices.push(
+        x,
+        y + 1.59 * z * z * smooth(0.54, 0.24, x) + h * Math.sign(sin(theta)) * abs(sin(theta)) ** 0.46,
+        z,
+      );
+      if (i) {
+        const b = i * 64 + k,
+          c = i * 64 + ((k + 1) % 64);
+        triangles.push(b - 64, b, c, c, c - 64, b - 64);
+      }
+    }
+  }
+  const carving = new T.BufferGeometry();
+  carving.setIndex(triangles);
+  carving.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
+  carving.computeVertexNormals();
+  mesh(spoon, carving, wood);
+
+  // Small flakes of salmon. The fine pale fat seams follow the grain of the fish.
+  const salmon = surface(`
+    float grain=noise(p*vec3(14.,36.,62.));
+    float layer=sin(88.*(p.x+.44*p.y-.2*p.z+.019*sin(26.*p.z))+.7*grain);
+    float seam=smoothstep(.71,.975,layer);
+    vec3 flesh=mix(vec3(.845,.359,.217),vec3(.99,.763,.59),.54*seam+.35*grain);
+    float wet=pow(shine,26.)*.114;
+    gl_FragColor=vec4(flesh*(light+.072+noise(p*340.)*.055)+wet,1.);
+  `);
+  const bites = [group(spoon), group(spoon)];
+  function flake(parent, x, y, z, w, h, d, tilt) {
+    const geo = new T.IcosahedronGeometry(1, 5);
+    const pos = geo.attributes.position;
+    const corner = (v) => Math.sign(v) * abs(v) ** 0.58;
+    for (let i = 0; i < pos.count; i++) {
+      const a = corner(pos.getX(i)),
+        b = corner(pos.getY(i)),
+        c = corner(pos.getZ(i));
+      const wobble = 1 + 0.061 * sin(a * 6 + c * 3) + 0.047 * sin(b * 11 - c * 7);
+      pos.setXYZ(
+        i,
+        w * (a + 0.12 * b) * wobble,
+        h * (b + 0.105 * sin(5 * a + 2 * c)) * wobble,
+        d * c * wobble,
+      );
+    }
+    geo.computeVertexNormals();
+    const piece = mesh(parent, geo, salmon, x, y, z);
+    piece.rotation.set(0.16 * rand(), tilt, 0.11 * sin(tilt * 9));
+  }
+  flake(bites[0], -0.103, 0.119, 0.011, 0.113, 0.086, 0.117, 0.34);
+  flake(bites[0], -0.07, 0.204, 0.018, 0.091, 0.031, 0.087, -0.33);
+  flake(bites[1], 0.093, 0.101, -0.026, 0.095, 0.077, 0.115, -0.23);
+  flake(bites[1], 0.096, 0.17, 0.016, 0.082, 0.03, 0.092, 0.49);
+  for (let i = 0; i < 13; i++) {
+    const a = i * 2.4,
+      r = 0.13 + 0.08 * rand();
+    flake(
+      bites[i % 2],
+      cos(a) * r,
+      0.062 + rand() * 0.018,
+      sin(a) * r * 0.75,
+      0.023 + rand() * 0.024,
+      0.018,
+      0.028,
+      a,
+    );
+  }
+  let deliveryAngle = 0,
+    rollAngle = 0;
+  const spoonShadow = shadow(0, 0, 0.96, 0.73, 0.18);
+  // A small curved tongue curls over the lower lip after the second bite.
+  const tongue = group(head, 0, -0.506, 0.819);
+  const tongueSkin = new T.MeshStandardMaterial({ color: 0xd58789, roughness: 0.47 });
+  const tip = oval(tongue, 0, -0.013, 0.068, 0.065, 0.021, 0.107, tongueSkin);
+  tip.rotation.x = 0.11;
 
   const mood = $('mood'),
     sound = $('sound'),
@@ -4967,13 +5137,15 @@ async function start() {
   const actions = {
     pet: ['Loved', '#eb8196', 2.15],
     play: ['Playful', '#e89558', 4.3],
-    treat: ['Yummy!', '#46b8bb', 2.65],
+    treat: ['Yummy!', '#46b8bb', 4.5],
     nap: ['Sleeping', '#a78ade', Infinity],
   };
   // Smoothed vocal energy per 80 ms, measured from the four embedded recordings.
   const envelopes = {
-    trill: [0, 0.01, 0.12, 0.43, 0.67, 0.76, 0.79, 0.83, 0.89, 0.94, 0.96, 0.98, 0.96,
-      0.93, 0.81, 0.5, 0.23, 0.2, 0.33, 0.38, 0.25, 0.05, 0],
+    trill: [
+      0, 0.01, 0.12, 0.43, 0.67, 0.76, 0.79, 0.83, 0.89, 0.94, 0.96, 0.98, 0.96, 0.93, 0.81, 0.5, 0.23,
+      0.2, 0.33, 0.38, 0.25, 0.05, 0,
+    ],
     soft: [0, 0, 0.09, 0.4, 0.6, 0.64, 0.89, 0.95, 0.77, 0.49, 0.16, 0.02, 0],
     play: [0, 0.16, 0.66, 0.88, 0.86, 0.88, 0.94, 0.96, 0.87, 0.75, 0.6, 0.36, 0.1, 0.01, 0],
     treat: [0.07, 0.28, 0.37, 0.37, 0.26, 0.06, 0.1, 0.51, 0.86, 0.78, 0.52, 0.19, 0.03, 0],
@@ -5013,6 +5185,7 @@ async function start() {
     for (const id of Object.keys(actions)) $(id).classList.toggle('active', id === next);
   }
   function act(next) {
+    if ((next === 'play' || next === 'treat') && mode === next) return;
     if (next === 'nap' && mode === 'nap') next = 'pet';
     if (next === 'nap') {
       voice.pause();
@@ -5020,8 +5193,14 @@ async function start() {
     } else meow(next);
 
     if (next === 'play' || next === 'treat') {
-      yaw = tau * Math.round(azimuth / tau);
-      pitch = 0.155;
+      const front = tau * Math.round(azimuth / tau);
+      yaw = front + clamp(azimuth - front, -1.25, 1.25);
+      pitch = clamp(pitch, 0.155, 0.48);
+      const angle = yaw - front;
+      // From a side view the toy rolls in from in front of the cat.
+      rollAngle = angle > 0.49 ? 1.85 : angle < -0.49 ? 0.96 : 0.12;
+      deliveryAngle = angle > 0.52 ? 2.36 : clamp(0.74 - angle, 0.3, 1.38);
+      $('tip').style.opacity = 0;
     }
     setMode(next);
     requestFrame();
@@ -5146,7 +5325,13 @@ async function start() {
       playing = mode === 'play',
       feeding = mode === 'treat';
     const pet = mode === 'pet' ? smooth(0, 0.3, age) * smooth(2.1, 1.15, age) : 0;
-    const eat = feeding ? smooth(0.6, 1.08, age) * smooth(2.5, 2.06, age) : 0;
+    const eat = feeding
+      ? max(
+          ...[1.92, 2.78].map(
+            (hit) => smooth(hit - 0.17, hit + 0.05, age) * smooth(hit + 0.47, hit + 0.14, age),
+          ),
+        )
+      : 0;
     const time = still ? 0 : t;
     sleep = mix(sleep, resting ? 1 : 0, ease(4));
     if (t > blinkAt && !still) {
@@ -5173,68 +5358,174 @@ async function start() {
       ear.rotation.x = -0.145 * sleep - 0.08 * twitch;
     }
     const vocal = mouthOpening();
-    const open = max(vocal, eat * (0.49 + 0.47 * cos(age * 17)));
+    const playTime = playing ? (still ? 1.62 : age) : 0;
+    const firstHit = 1.62,
+      secondHit = 2.92;
+    const d1 = playTime - firstHit,
+      d2 = playTime - secondHit;
+    // The ball coasts under rolling resistance between two paw impulses.
+    const rollAcross = (seconds) => -0.6 + 1.16 * seconds - 0.45 * seconds ** 2;
+    const secondX = rollAcross(secondHit - firstHit);
+    const lane = max(1, (span * aspect * 0.5 + 1.65) / 5.65);
+    const run =
+      d1 < 0 ? -1.3 * d1 + 1.46 * d1 * d1 * lane : d2 > 0 ? (4.82 * d2 - 0.46 * d2 * d2) * lane : 0;
+    const crossTime = clamp(d1, 0, secondHit - firstHit);
+    const ballX = rollAcross(crossTime) + run * cos(rollAngle);
+    const ballZ = 2.55 + 0.1 * crossTime + run * sin(rollAngle);
+    const hop = (d, duration) => (d > 0 && d < duration ? 4.65 * d * (duration - d) : 0);
+    const bounce = hop(d1, 0.18) + hop(d2, 0.32) + hop(d2 - 0.32, 0.13);
+    yarn.visible = ballShadow.visible = contact.visible = playing;
+    if (playing) {
+      yarn.position.set(ballX, radius + bounce, ballZ);
+      yarn.rotation.set((ballZ - 2.55) / radius, 0.24, -(ballX + 0.6) / radius);
+      ballShadow.position.set(ballX + 0.066, 0.002, ballZ - 0.019);
+      contact.position.set(ballX, 0.003, ballZ);
+      contact.material.opacity = 0.68 * exp(-bounce * 18);
+      ballShadow.material.opacity = 0.34 - bounce;
+    }
+    const reach = playing ? smooth(0.24, 1.31, playTime) * smooth(4.28, 3.28, playTime) : 0;
+    for (let i = 0; i < 2; i++) {
+      const paw = paws[i],
+        delta = i ? d2 : d1;
+      const raised = playing ? smooth(-0.5, -0.19, delta) * smooth(0.54, 0.14, delta) : 0;
+      const windup = raised * smooth(0.02, -0.21, delta);
+      const push = raised * smooth(-0.205, 0.012, delta);
+      const sweep = raised * smooth(0, 0.22, delta);
+      // Swing from the elbow. Solve the offset at the toe rather than translating the whole leg.
+      const toe = V(0, -0.486, 0.825);
+      const target = toe
+        .clone()
+        .applyAxisAngle(V(1, 0, 0), -0.155)
+        .add(paw.userData.rest);
+      target.x +=
+        -0.135 * windup + ((i ? secondX : -0.6) - 0.397 - target.x) * push + (i ? 0.37 : 0.151) * sweep;
+      target.y += 0.39 * windup + 0.162 * push - 0.039 * sweep;
+      target.z += 0.025 * windup + ((i ? 2.68 : 2.55) - 0.425 - target.z) * push + 0.112 * sweep;
+      paw.rotation.set(
+        -0.155 - 0.315 * windup - 0.14 * push,
+        -0.13 * windup + (i ? 0.01 : -0.15) * push + 0.23 * sweep,
+        -0.1 * raised,
+        'YXZ',
+      );
+      paw.position.copy(target).sub(toe.applyEuler(paw.rotation));
+      const [wide, near] = paw.userData.shadows;
+      near.position.x = target.x;
+      near.position.z = target.z - 0.14;
+      near.material.opacity = 0.38 - 0.33 * raised;
+      wide.material.opacity = 0.36 - 0.14 * raised;
+    }
+
+    // The spoon moves in from the edge of the frame, pauses for a sniff, then offers two bites.
+    const serve = feeding ? smooth(0.05, 1.21, age) * smooth(4.46, 3.19, age) : 0;
+    const lean = feeding ? smooth(0.75, 1.38, age) * smooth(3.96, 2.96, age) : 0;
+    const sniff = feeding ? smooth(1.04, 1.35, age) * smooth(1.66, 1.39, age) : 0;
+    const biteAt = (start) =>
+      feeding ? smooth(start - 0.29, start, age) * smooth(start + 0.42, start + 0.13, age) : 0;
+    const nibble = biteAt(1.92) + biteAt(2.78);
+    const chew = feeding ? smooth(1.95, 2.15, age) * smooth(3.98, 3.4, age) : 0;
+    const gape = (start) =>
+      feeding ? smooth(start - 0.25, start - 0.065, age) * smooth(start + 0.16, start + 0.015, age) : 0;
+    const lick = feeding && !still ? smooth(3.45, 3.61, age) * smooth(3.91, 3.66, age) : 0;
+    tongue.visible = lick > 0.05;
+    tongue.scale.set(1, 1, lick);
+    tongue.rotation.x = lick * (0.31 - 0.99 * smooth(3.59, 3.79, age));
+    tongue.rotation.y = 0.38 * lick;
+    const open = max(vocal, 0.52 * lick, gape(1.92), gape(2.78), chew * (0.17 + 0.155 * cos(21 * age)));
     mouth.visible = open > 0.05;
     mouth.scale.y = max(0.01, open);
     jaw.value = open;
-    const reach = playing ? sin(clamp(age / 4.3) * PI) : 0;
-    const ballX = -0.04 + 1.06 * cos(age * 3.8);
-    yarn.visible = ballShadow.visible = playing;
-    if (playing) {
-      const bounce = still ? 0 : abs(sin(age * 3.8)) * 0.21;
-      yarn.position.set(still ? 0.35 : ballX, 0.253 + bounce, 2.202);
-      yarn.scale.setScalar(smooth(0, 0.18, age) * smooth(4.3, 4.02, age));
-      wind.rotation.z = still ? 0 : -ballX * 4;
-      ballShadow.position.x = yarn.position.x;
-      ballShadow.position.z = yarn.position.z;
-      ballShadow.material.opacity = (0.43 - bounce) * yarn.scale.x;
-    }
-    for (let i = 0; i < 2; i++) {
-      const paw = paws[i],
-        swat = playing && !still ? reach * max(0, cos(age * 3.8 + (i ? 0 : PI) - 0.37)) ** 3 : 0;
-      paw.rotation.x = -0.155 - 0.39 * swat;
-      paw.position.z = 1.07 + 0.35 * swat;
-    }
-    biscuit.visible = feeding;
+    spoon.visible = spoonShadow.visible = feeding;
     if (feeding) {
-      const a = smooth(0, 1.21, age);
-      biscuit.position.set(
-        mix(0.85, -0.53, a),
-        mix(0.48, 1.21, a) + 0.63 * sin(PI * a),
-        mix(2.06, 1.714, a),
+      const shift = smooth(2.22, 2.58, age);
+      const away = 1 - serve;
+      const travel = away * (2.75 + span * aspect * 0.64);
+      spoon.rotation.set(0.06, -deliveryAngle, -0.152 - 0.062 * away + 0.018 * sin(age * 4.3), 'YXZ');
+      const offset = V(mix(-0.095, 0.094, shift), 0, 0).applyEuler(spoon.rotation);
+      spoon.position.set(
+        -0.425 - offset.x + cos(deliveryAngle) * travel,
+        1.012 + 0.016 * sin(4 * age) - 0.49 * away + 0.019 * nibble,
+        1.945 - offset.z + sin(deliveryAngle) * travel + 0.09 * smooth(3.05, 3.58, age),
       );
-      biscuit.rotation.z = 0.28 + sin(a * tau) * 0.48;
-      biscuit.scale.setScalar(smooth(0, 0.2, age) * smooth(1.66, 1.01, age));
+      spoonShadow.position.set(spoon.position.x + 0.15, 0.002, spoon.position.z);
+      for (let i = 0; i < 2; i++) {
+        const start = i ? 2.78 : 1.92;
+        const take = smooth(start - 0.025, start + 0.158, age);
+        const bite = bites[i];
+        bite.visible = take < 1;
+        // Lift the morsel off the spoon and draw it between the jaws as they close.
+        bite.position.set(
+          -sin(deliveryAngle) * 0.177 * take,
+          0.105 * take,
+          -cos(deliveryAngle) * 0.177 * take,
+        );
+        bite.scale.y = 1 - 0.36 * take;
+      }
     }
-    const attention = still ? 0 : smooth(3, 1, t - focusTime) * (1 - sleep);
+    const attention = still || playing || feeding ? 0 : smooth(3, 1, t - focusTime) * (1 - sleep);
     const follow = 0.196 * sin(azimuth) * smooth(-0.56, 0.18, cos(azimuth));
-    const turn =
-      playing && !still
-        ? 0.238 * (ballX + 0.34)
-        : feeding
-          ? 0.3 * smooth(1.22, 0, age)
-          : follow + 0.176 * attention * lookX;
-    head.rotation.y = mix(head.rotation.y, turn * (1 - sleep) * (1 - pet), ease(6));
+    const turn = playing
+      ? reach * clamp(Math.atan2(ballX + 0.53, ballZ - 1.07), -0.54, 0.66)
+      : feeding
+        ? 0.54 * cos(deliveryAngle) * smooth(0, 0.48, age) * (1 - serve) * smooth(3.85, 3.31, age) +
+          0.104 * serve
+        : follow + 0.176 * attention * lookX;
+    const gaze = skin.uniforms.gaze.value;
+    const aimAngle = playing
+      ? Math.atan2(ballX + 0.53, ballZ - 0.91)
+      : feeding
+        ? Math.atan2(spoon.position.x + 0.53, spoon.position.z - 0.86)
+        : 0;
+    const interest = playing
+      ? reach
+      : feeding
+        ? min(smooth(0.24, 0.7, age), smooth(3.78, 3.23, age))
+        : 0;
+    gaze.set(interest * clamp((aimAngle - head.rotation.y) * 18, -9, 9), interest * (playing ? 10 : 9));
+    const track = feeding ? smooth(3.67, 3.18, age) : 0;
+    head.rotation.y = mix(head.rotation.y, turn * (1 - sleep) * (1 - pet), ease(playing ? 10 : 7));
     head.rotation.x = mix(
       head.rotation.x,
       -0.155 +
         0.101 * attention * lookY +
         0.267 * sleep -
         0.123 * pet +
-        0.31 * reach +
-        0.241 * eat -
+        (0.475 + 0.085 * max(0, 1 - abs(ballX + 0.53))) * reach +
+        0.4 * lean +
+        0.091 * nibble -
         0.038 * vocal -
-        0.28 * (elevation - 0.155),
-      ease(7),
+        0.28 * (elevation - 0.155) * (1 - lean),
+      ease(9),
     );
     head.rotation.z = mix(
       head.rotation.z,
-      -0.006 + 0.012 * sin(time * 1.19) + 0.102 * pet + 0.135 * sleep + 0.006 * breath,
+      -0.006 +
+        0.012 * sin(time * 1.19) +
+        0.102 * pet +
+        0.135 * sleep +
+        0.006 * breath -
+        0.058 * reach * sin(playTime * 3.4) -
+        0.043 * lean +
+        0.025 * chew * cos(age * 12),
       ease(7),
     );
-    head.position.y = 2.04 + 0.009 * breath - 0.846 * sleep + 0.048 * pet - 0.18 * eat + 0.034 * vocal;
-    head.position.z =
-      0.69 + 0.429 * sleep + 0.22 * reach + 0.14 * eat + 0.16 * Math.abs(head.rotation.y);
+    head.position.set(
+      -0.53,
+      2.04 + 0.009 * breath - 0.846 * sleep + 0.048 * pet - 0.19 * reach + 0.034 * vocal,
+      0.69 + 0.429 * sleep + 0.23 * reach + 0.16 * abs(head.rotation.y),
+    );
+    if (feeding) {
+      // Solve head translation against the actual transformed lip and spoon coordinates.
+      const point = V(mix(-0.095, 0.094, smooth(2.22, 2.58, age)), 0.192, 0.008)
+        .applyEuler(spoon.rotation)
+        .add(spoon.position);
+      const lip = V(0, -0.506, 0.855).applyEuler(head.rotation);
+      const aim = point.sub(lip);
+      aim.y += 0.129 - 0.14 * nibble - 0.055 * sniff + 0.014 * chew * cos(21 * age);
+      aim.z -= 0.146 - 0.192 * nibble - 0.118 * sniff;
+      aim.x = clamp(aim.x, -0.64, -0.32);
+      aim.z = clamp(aim.z, 0.77, 1.43);
+      head.position.lerp(aim, lean * track);
+    }
     renderer.render(scene, camera);
     invalidated = false;
     message.hidden = true;
